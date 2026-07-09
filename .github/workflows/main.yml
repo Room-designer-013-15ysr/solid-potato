@@ -1,31 +1,68 @@
 name: Build iOS IPA
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # Add your compile/build steps here if needed, before packaging
+      - name: Wipe Old Workspaces
+        run: |
+          rm -rf Payload project_extracted CustomAudiobookReader.ipa build_output
+
+      - name: Extract Archive
+        run: |
+          if ls *.zip 1> /dev/null 2>&1; then
+            unzip -q *.zip -d project_extracted
+          else
+            mkdir project_extracted
+            cp -R . project_extracted/ 2>/dev/null || true
+          fi
+
+      - name: Assert Core Files
+        id: files
+        run: |
+          SWIFT_FILE=$(find project_extracted -name "AppBundle.swift" | head -n 1)
+          PLIST_FILE=$(find project_extracted -name "Info.plist" | head -n 1)
+          ASSETS_DIR=$(find project_extracted -name "Assets.xcassets" -type d | head -n 1)
+          
+          if [ -z "$SWIFT_FILE" ] || [ -z "$PLIST_FILE" ]; then
+            echo "ERROR: Critical build files missing! Ensure your files are named exactly AppBundle.swift and Info.plist"
+            exit 1
+          fi
+          
+          echo "swift=$SWIFT_FILE" >> $GITHUB_OUTPUT
+          echo "plist=$PLIST_FILE" >> $GITHUB_OUTPUT
+          echo "assets=$ASSETS_DIR" >> $GITHUB_OUTPUT
+
+      - name: Native iOS Compile
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p Payload/CustomAudiobookReader.app
+          
+          # 1. Compile assets if they exist
+          if [ -n "${{ steps.files.outputs.assets }}" ]; then
+            actool "${{ steps.files.outputs.assets }}" --compile Payload/CustomAudiobookReader.app --platform iphoneos --minimum-deployment-target 17.0 --app-icon AppIcon
+          fi
+          
+          # 2. Compile the code file into the app folder
+          swiftc -parse-as-library -target arm64-apple-ios17.0 -sdk "$SDK_PATH" "${{ steps.files.outputs.swift }}" -o Payload/CustomAudiobookReader.app/CustomAudiobookReader
+          
+          # 3. Inject configuration layer
+          cp "${{ steps.files.outputs.plist }}" Payload/CustomAudiobookReader.app/Info.plist
 
       - name: Package App Into IPA
         run: |
-          mkdir -p Payload
-          # Assuming your compiled .app bundle is here, copy it into Payload
-          # cp -r path/to/YourApp.app Payload/
-          zip -r CustomAudiobookReader.ipa Payload/
           mkdir -p build_output
-          mv CustomAudiobookReader.ipa build_output/
-
+          zip -r build_output/CustomAudiobookReader.ipa Payload
+          
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CustomAudiobookReader-AdHoc
+          name: ReadyToSideload
           path: build_output/CustomAudiobookReader.ipa
           retention-days: 7
