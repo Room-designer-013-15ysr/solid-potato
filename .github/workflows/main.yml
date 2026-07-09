@@ -1,0 +1,18 @@
+- name: Package App Into IPA
+        run: |
+          # 1. Ensure the Payload structure is clean and locked
+          mkdir -p Payload
+          
+          # 2. Compress the Payload directory into a standard iOS IPA package structure
+          zip -r CustomAudiobookReader.ipa Payload/
+          
+          # 3. Create a clean output directory for storage
+          mkdir -p build_output
+          mv CustomAudiobookReader.ipa build_output/
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CustomAudiobookReader-AdHoc
+          path: build_output/CustomAudiobookReader.ipa
+          retention-days: 7
